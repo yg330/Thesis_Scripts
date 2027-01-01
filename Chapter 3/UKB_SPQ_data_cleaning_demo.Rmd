@@ -1,0 +1,216 @@
+---
+title: "UKB_SPQ"
+author: "Yuanjun Gu"
+date: "2026-01-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+# Check path variables auto load in .Rprofile
+library(here) # for relative path finding
+library(tidyverse)
+library(data.table)
+library(glue)
+
+# for general visualisation
+library(patchwork)
+
+# for phenotype correlation
+library(Hmisc)
+library(corrplot)
+
+# for GWAS visualisation
+library(topr)
+```
+# Generate Master Pheno/Covar Table for SPQ and calculate SPQ_total
+
+Sensory Perception Quotient-10 (SPQ-10)
+For further description please go to: https://biobank.ndph.ox.ac.uk/showcase/label.cgi?id=520
+
+```{r Dataframe formatting and Cleaning: Compiling the master table, eval=FALSE, include=FALSE}
+# Select through fread to minimise reading time and cost
+UKB.22122025 = fread(glue("{collaborator_UKB_directory}Data_Phenotype/DataFetch_22122025/ukb704872.csv"), select =all_vars) 
+# This table includes only mental health info
+UKB.09052025 = fread(glue("{collaborator_UKB_directory}Data_Phenotype/DataFetch_09052025/ukb679961.csv"), select=all_vars) 
+# includes everything except "21000-0.0"
+
+# # omit people who did not finish SPQ
+UKB.22122025.f = UKB.22122025  %>% drop_na(any_of(spq10_vars))
+ 
+# # merge so we have important data for everyone had SPQ data
+UKB.f <- UKB.22122025.f %>% left_join(UKB.09052025, by = "eid", suffix = c("", ".old")) 
+# in case there are duplicated entries other than eid
+
+write.csv(UKB.f, here("UKB_master_pheno_table.txt"), row.names = FALSE)
+```
+
+```{r Sort SPQ coding, eval=FALSE, include=FALSE}
+# According to Data Code Dictionary for SPQ-10:
+# Left = Response               Right = Translated SPQ Score
+# 1	Strongly agree            = 3
+# 2	Agree                     = 2
+# 3	Disagree                  = 1
+# 4	Strongly disagree         = 0
+# -3	Prefer not to answer    = NA
+
+UKB.f = fread(here("UKB_master_pheno_table.txt"))
+
+UKB.f.recoded = UKB.f %>% 
+  mutate(across(all_of(spq10_vars), 
+                ~recode(., `1` = 3, `2` = 2, `3` = 1, `4` = 0, `-3` = NA_real_)))
+
+# No imputation for SPQ due to small questionnaire size
+
+UKB.f.recoded.naomit = UKB.f.recoded %>% drop_na(any_of(spq10_vars)) # 149,961 people left
+UKB.f.recoded.naomit.withtotalSPQ = UKB.f.recoded.naomit %>% 
+  mutate(SPQ_total = rowSums(across(all_of(spq10_vars))))
+
+write.csv(UKB.f.recoded.naomit.withtotalSPQ, here("UKB_master_pheno_table_SPQ.recoded.summed.txt"), row.names = FALSE)
+```
+
+# Participants QC - generate keep.id.list
+1. Remove Excessive heterozygosity {keep 22027-0.0 == NA}
+2. Find Reported Sex and Genetic Sex Mismatch {keep 31-0.0 == 22001-0.0, ignore sex in NA if genetic sex is present}
+3. Remove gPCA outliers using PCA1 and PCA2 to ensure genetically homogeneous white European population 
+   {keep "22009-0.1" within its mean+-5SD and "22009-0.2" within its mean+-5SD}
+
+```{r Participants QC code, eval=FALSE, include=FALSE}
+# Step 1. remove excessive heterozygosity 
+UKB.f.withtotalSPQ = fread(here("UKB_master_pheno_table_SPQ.recoded.summed.txt"))
+UKB.f.withtotalSPQ.low_hetero = filter(UKB.f.withtotalSPQ, is.na(UKB.f.withtotalSPQ$`22027-0.0`))
+
+# Step 2. exclude mismatch sex
+UKB.f.withtotalSPQ.low_hetero.withsexQC <- UKB.f.withtotalSPQ.low_hetero %>%
+  filter(
+    !is.na(`22001-0.0`) &                           # Must have genetic sex
+    (is.na(`31-0.0`) | `31-0.0` == `22001-0.0`)     # Either missing self-report OR it matches
+  )
+
+# Step 3. Remove gPCA outliers to ensure population is genetically homogeneous
+PC1_mean <- mean(UKB.f.withtotalSPQ.low_hetero.withsexQC$`22009-0.1`, na.rm = TRUE)
+PC1_sd   <- sd(UKB.f.withtotalSPQ.low_hetero.withsexQC$`22009-0.1`, na.rm = TRUE)
+PC2_mean <- mean(UKB.f.withtotalSPQ.low_hetero.withsexQC$`22009-0.2`, na.rm = TRUE)
+PC2_sd   <- sd(UKB.f.withtotalSPQ.low_hetero.withsexQC$`22009-0.2`, na.rm = TRUE)
+
+UKB.f.withtotalSPQ.low_hetero.withsexQC.homogeneous <- UKB.f.withtotalSPQ.low_hetero.withsexQC %>%
+  filter(
+    between(`22009-0.1`, PC1_mean - 5*PC1_sd, PC1_mean + 5*PC1_sd),
+    between(`22009-0.2`, PC2_mean - 5*PC2_sd, PC2_mean + 5*PC2_sd)
+  )
+
+write.csv(UKB.f.withtotalSPQ.low_hetero.withsexQC.homogeneous, file= here("UKB_master_pheno_withSPQtotal.QCed.txt"), row.names = FALSE)
+```
+
+```{r Generate formatted master phenotype table by filtering out none-AQ people and generating FID, eval=FALSE}
+AQ.keep.id = fread(glue("{project_UKB_directory}AQ/UKBAQ_keep.id.QCed.txt"))
+SPQ.id = fread(here("UKB_master_pheno_withSPQtotal.QCed.txt"))
+
+sum(!SPQ.id$eid %in% AQ.keep.id$f.eid) # 2754 SPQ population not in AQ population 
+
+# Note. These population were removed so GRM for AQ can be applied for the GWAS to keep SPQ and AQ complementary to each other.
+
+SPQ.keep.id = SPQ.id[SPQ.id$eid %in% AQ.keep.id$f.eid, ] %>%
+  mutate(FID = eid, IID = eid) %>%
+  mutate(
+    dob = as.Date(paste0(`34-0.0`, "-", `52-0.0`, "-01")),
+    age_years = round(interval(dob, `32362-0.0`) / months(1) / 12)
+  ) %>%
+  mutate(SPQ_total_scaled = as.numeric(scale(SPQ_total))) %>%
+  select(FID, IID, age_years, everything(), -eid, -`52-0.0`, -`34-0.0`, -`32362-0.0`, -dob)
+# Format and generate FID, IID and age so it can be easy sliced into mpheno, COVAR and qCOVAR for GCTA-fastGWA to run.
+# Create SPQ_total_scaled for good practice.
+
+write.table(SPQ.keep.id, file = here("UKB_master_pheno_withSPQtotal.QCed.AQfiltered.formatted.txt"), row.names = FALSE, col.names = TRUE)
+# write final formatted results for later splitting.
+```
+
+# GWAS: mpheno, COVAR and qCOVAR generation
+```{r mpheno to loop through in GWAS, eval=FALSE, include=FALSE}
+spq10_labels = c(
+  "32345-0.0" = "SPQ_smell_people",
+  "32346-0.0" = "SPQ_taste_crisps",
+  "32347-0.0" = "SPQ_hearing_electricity",
+  "32348-0.0" = "SPQ_touch_temperature",
+  "32349-0.0" = "SPQ_taste_sweets",
+  "32350-0.0" = "SPQ_touch_coinweight",
+  "32351-0.0" = "SPQ_smell_gas",
+  "32352-0.0" = "SPQ_hearing_fly",
+  "32353-0.0" = "SPQ_vision_clothing",
+  "32354-0.0" = "SPQ_vision_dust"
+)
+
+SPQ_master = fread(here("UKB_master_pheno_withSPQtotal.QCed.AQfiltered.formatted.txt"))
+SPQ_pheno = SPQ_master %>%
+  rename(!!!setNames(names(spq10_labels), spq10_labels)) %>%
+  select(FID, IID, starts_with("SPQ_"))
+
+write.table(SPQ_pheno, file = here("UKB_SPQ_pheno.txt"), row.names = FALSE, col.names = TRUE, quote=FALSE)
+```
+
+```{r discrete COVAR, eval=FALSE, include=FALSE}
+#   22001-0.0 Genetic Sex
+SPQ_COVAR = SPQ_master %>% select(FID, IID, '22001-0.0') %>% rename(gSEX = '22001-0.0')
+write.table(SPQ_COVAR, file = here("UKB_SPQ_COVAR.txt"), row.names = FALSE, col.names = TRUE, quote=FALSE)
+```
+
+```{r continous qCOVAR, eval=FALSE, include=FALSE}
+# age_years
+#  "22000-0.0"   # Genotype batch
+#  genetic_pca_vars
+
+SPQ_qCOVAR = SPQ_master %>%
+  select(FID, IID, age_years,'22000-0.0', all_of(genetic_pca_vars)) %>%
+  rename(gbatch = '22000-0.0') %>%
+  rename_with(~ paste0("gPCA", str_extract(., "(?<=\\.)\\d+")), starts_with("22009"))
+write.table(SPQ_qCOVAR, file = here("UKB_SPQ_qCOVAR.txt"), row.names = FALSE, col.names = TRUE, quote=FALSE)
+```
+
+```{bash generate mbfile, eval=FALSE, include=FALSE}
+for i in $(seq 1 22); do
+  echo "{project_UKB_directory}Bed/chr${i}"
+done > {project_UKB_directory}SPQ/SPQ_pre_GWAS/UKB_SPQ_GWAS_mbfile.txt
+```
+
+# GWAS: construct and submitting slurm job
+```{r construct GWAS slurm code, eval=FALSE, include=FALSE}
+source(here("slurm_scheduler.R")) # import slurm scheduler function
+
+out_dir = glue("{project_UKB_directory}SPQ/SPQ_GWAS/")
+
+GWAS_command = paste0(
+  "COLNAME=$(awk -v col=\"$SLURM_ARRAY_TASK_ID\" 'NR==1{print $(col+2)}' UKB_SPQ_pheno.txt)", "\n",
+  "/rds/user/yg330/rds-genetics_hpc-Nl99R8pHODQ/toolbox/gcta/gcta64 --fastGWA-mlm", " ",
+  "--mbfile", " ", "UKB_SPQ_GWAS_mbfile.txt", " ",
+  "--grm-sparse", " ", glue("{path_UKB.vw}GRM/UKB_AQ_GRM_SPARSE"), " ",
+  "--pheno", " ", "UKB_SPQ_pheno.txt", " ",
+  "--mpheno $SLURM_ARRAY_TASK_ID", " ",
+  "--qcovar", " ", "UKB_SPQ_qCOVAR.txt", " ",
+  "--covar", " ", "UKB_SPQ_COVAR.txt", " ",
+  "--out", " ", glue("{out_dir}GWAS_$COLNAME")
+)
+
+# construct slurm code:
+# Sensitive info are imported through .Rprofile therefore is remained hidden in this code.
+GWAS_job_name = "YG_SPQ_GWAS"
+time = "8:00:00"
+mem = "100G"
+home_dir = glue("{project_UKB_directory}SPQ/SPQ_pre_GWAS")
+log_dir = glue("{project_UKB_directory}SPQ/SPQ_GWAS")
+array = "1-12"
+
+submit_slurm(account = account, 
+             home_dir = home_dir, 
+             log_dir = log_dir,
+             job_name = GWAS_job_name, 
+             command = GWAS_command, 
+             time = time, 
+             mem = mem,
+             array = array)
+
+# Then in terminal do this -> sbatch {project_UKB_directory}SPQ/SPQ_GWAS/YG_SPQ_GWAS.sh 
+```
+
+# GWAS Manhattan Visualisation
+```{R QQ and manhattan plot, eval=FALSE, include=FALSE}
+source(glue("{project_UKB_directory}SPQ/SPQ_post_GWAS/manhattan_and_QQ/topr_manhattan_QQ_plot_generate.R"))
+```
