@@ -2,15 +2,19 @@
 - UKB_data_preprocessing_v3.Rmd
 - ABCD_data_preprocessing.Rmd
 
-# GWAS (Methodology Section 4.2.4)
-- GCTA-
-- GCTA- X Chromosome merge
-- meta-analysis code example: global_meta_GWAS_demo.R and global_meta_GWAS_demo.sh
-[Both Code Example Repeated for Regional; Tract and SubCortical Volume]
+# GWAS (Methodology Section 4.2.4) [Note. All Code Example Shown here was Repeated for Regional; Tract and Sub-Cortical Volume]
+- GCTA-fastGWA-mlm code example:
+     - GCTA_GRM_26102024_v1_demo.sh
+     - global_GWAS.mad_v2_16012025_demo.sh
+- GCTA-fastGWA-mlm on X Chromosome code example:
+     - global_X_GWAS_v2_09042025_demo.sh
+- PLINK meta-GWAS code example:
+     - global_meta_GWAS_demo.R
+     - global_meta_GWAS_demo.sh
 
 # Post-GWAS: (Methodology Section 4.2.5 to 4.2.12)
 ## Methodology Section 4.2.5: Identification of independent significant and novel loci
-1. 
+1. ldsc_munge_and_PLINK_clump_global_demo.R
 2. Post_GWAS_analysis.Rmd {# Section 2: Comparison with previous imaging GWAS}
 3. find_novel_loci_plink_clump.sh
 
@@ -24,7 +28,9 @@
 
 ## Methodology Section 4.2.8: Gene prioritisation through FLAMES
 1. UKB_FLAMES_gene_prioritisation.Rmd
-   - Step1.
+   - FLAMES_step1_magma_and_magma_tissue.R
+   - FLAMES_step2_naive_pops.R
+   - FLAMES_step3_abf_to_FLAMES.R
 3. Post_GWAS_analysis.Rmd {# Section 5: FLAMES and Enrichment Analysis ## FLAMES}
 
 ## Methodology Section 4.2.9: Developmental Cell-Type Specificity Enrichment Analysis
