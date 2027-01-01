@@ -1,5 +1,5 @@
 # Thesis Scripts
-A master GitHub directory that contains all code used to generate different thesis chapters
+A master GitHub directory that contains all code used to generate different thesis chapters. Any deviation from published version is as detailed in the related folders.
 
 For Published/Manuscript version:
 - 
